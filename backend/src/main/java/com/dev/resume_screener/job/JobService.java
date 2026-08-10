@@ -3,12 +3,15 @@ package com.dev.resume_screener.job;
 import java.util.Arrays;
 import java.util.List;
 
+import com.dev.resume_screener.rag.RagChatService;
+import com.dev.resume_screener.rag.RagIndexingService;
 import com.dev.resume_screener.resume.CandidateRepository;
 import com.dev.resume_screener.resume.Resume;
 import com.dev.resume_screener.resume.ResumeRepository;
 import com.dev.resume_screener.user.CurrentUserService;
 import com.dev.resume_screener.user.User;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +26,11 @@ public class JobService {
     private final CandidateRepository candidateRepository;
     private final ResumeRepository resumeRepository;
 
+    @Autowired(required = false)
+    private RagIndexingService ragIndexingService;
+
+    @Autowired(required = false)
+    private RagChatService ragChatService;
     @Transactional
     public JobResponse createJob(JobRequest request) {
         User currentUser = currentUserService.getCurrentUser();
@@ -64,6 +72,12 @@ public class JobService {
                 .map(candidate -> candidate.getResume())
                 .toList();
 
+        if (ragChatService != null) {
+            ragChatService.deleteJobHistory(job);
+        }
+        if (ragIndexingService != null) {
+            ragIndexingService.deleteJobState(job);
+        }
         candidateRepository.deleteAllByJob(job);
         if (!resumes.isEmpty()) {
             resumeRepository.deleteAll(resumes);
@@ -102,3 +116,6 @@ public class JobService {
                 .toList();
     }
 }
+
+
+

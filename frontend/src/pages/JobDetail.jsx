@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   AlertCircle,
@@ -12,10 +12,12 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { deleteJob, getJobById } from '../api/jobs'
-import { getJobResumes, uploadResumes } from '../api/resumes'
+import { deleteJobResume, getJobResumes, uploadResumes } from '../api/resumes'
+import { getCandidates, screenCandidates } from '../api/screening'
 import AppLayout from '../components/AppLayout'
 import DeleteJobDialog from '../components/jobs/DeleteJobDialog'
 import LoadingSpinner from '../components/LoadingSpinner'
+import ResumeDeleteDialog from '../components/resumes/ResumeDeleteDialog'
 import ResumeStatusBadge from '../components/resumes/ResumeStatusBadge'
 import ResumeUploadZone from '../components/resumes/ResumeUploadZone'
 import SelectedResumeList from '../components/resumes/SelectedResumeList'
@@ -24,6 +26,8 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { formatJobDate, parseRequiredSkills } from '../lib/jobs'
+
+const ScreeningDashboard = lazy(() => import('../components/screening/ScreeningDashboard').then((module) => ({ default: module.ScreeningDashboard })))
 
 const MAX_FILES = 20
 const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -69,6 +73,13 @@ export default function JobDetail() {
   const [uploadedResumes, setUploadedResumes] = useState([])
   const [uploadedResumesLoading, setUploadedResumesLoading] = useState(true)
   const [uploadedResumesError, setUploadedResumesError] = useState('')
+  const [resumeDeleteTarget, setResumeDeleteTarget] = useState(null)
+  const [resumeDeleteError, setResumeDeleteError] = useState('')
+  const [resumeDeletingId, setResumeDeletingId] = useState(null)
+  const [resumeDeleteSuccess, setResumeDeleteSuccess] = useState('')
+  const [candidates, setCandidates] = useState([])
+  const [screening, setScreening] = useState(false)
+  const [screeningMessage, setScreeningMessage] = useState('')
 
   useEffect(() => {
     let ignore = false
@@ -128,6 +139,51 @@ export default function JobDetail() {
     }
   }, [id])
 
+  const refreshCandidates = useCallback(async () => {
+    try {
+      setCandidates(await getCandidates(id))
+    } catch {
+      setCandidates([])
+    }
+  }, [id])
+
+  useEffect(() => {
+    refreshCandidates()
+  }, [refreshCandidates])
+
+  const handleScreen = async () => {
+    setScreening(true)
+    setScreeningMessage('Screening candidates...')
+    try {
+      const result = await screenCandidates(id)
+      if (result.quotaReached) {
+        setScreeningMessage(result.screenedCount > 0 ? `${result.screenedCount} candidates screened before the AI limit was reached.` : 'AI limit reached. Ready candidates can be retried later.')
+      } else if (result.failedCount > 0) {
+        setScreeningMessage(result.screenedCount > 0 ? `${result.screenedCount} candidates screened; ${result.failedCount} need retry.` : 'Screening could not complete. Ready candidates can be retried later.')
+      } else {
+        setScreeningMessage(result.screenedCount ? `${result.screenedCount} candidates screened successfully.` : 'All current candidates have already been screened.')
+      }
+      await refreshCandidates()
+      await refreshUploadedResumes(false)
+    } catch (requestError) { setScreeningMessage(requestError.message) } finally { setScreening(false) }
+  }
+  const refreshUploadedResumes = async (showLoading = true) => {
+    try {
+      if (showLoading) {
+        setUploadedResumesLoading(true)
+      }
+      setUploadedResumesError('')
+      const resumes = await getJobResumes(id)
+      setUploadedResumes(resumes)
+    } catch (requestError) {
+      setUploadedResumesError(requestError.message || 'Could not load uploaded resumes.')
+    } finally {
+      if (showLoading) {
+        setUploadedResumesLoading(false)
+      }
+    }
+  }
+
   const handleDelete = async () => {
     setDeleting(true)
     setDeleteError('')
@@ -144,6 +200,7 @@ export default function JobDetail() {
   const addFiles = (files) => {
     setSelectionMessages([])
     setUploadSummary('')
+    setResumeDeleteSuccess('')
 
     setSelectedResumes((current) => {
       const next = [...current]
@@ -192,6 +249,7 @@ export default function JobDetail() {
     setUploadProgress(0)
     setUploadSummary('')
     setSelectionMessages([])
+    setResumeDeleteSuccess('')
     setSelectedResumes((current) => current.map((file) => (
       targetStatuses.includes(file.status)
         ? { ...file, status: 'UPLOADING', message: 'Uploading resume...' }
@@ -231,8 +289,8 @@ export default function JobDetail() {
       }))
 
       if (response.successfulCount > 0) {
-        const resumes = await getJobResumes(id)
-        setUploadedResumes(resumes)
+        await refreshUploadedResumes(false)
+        await refreshCandidates()
       }
 
       const summary = []
@@ -253,6 +311,30 @@ export default function JobDetail() {
     } finally {
       setUploading(false)
       setUploadProgress(0)
+    }
+  }
+
+  const handleResumeDelete = async () => {
+    if (!resumeDeleteTarget || resumeDeletingId) {
+      return
+    }
+
+    setResumeDeleteError('')
+    setResumeDeleteSuccess('')
+    setResumeDeletingId(resumeDeleteTarget.resumeId)
+
+    try {
+      await deleteJobResume(id, resumeDeleteTarget.resumeId)
+      setUploadedResumes((current) => current.filter((resume) => resume.resumeId !== resumeDeleteTarget.resumeId))
+      setResumeDeleteTarget(null)
+      setResumeDeleteSuccess('Resume removed.')
+      await refreshUploadedResumes(false)
+      await refreshCandidates()
+      await refreshUploadedResumes(false)
+    } catch (requestError) {
+      setResumeDeleteError(requestError.message || 'We could not remove this resume right now.')
+    } finally {
+      setResumeDeletingId(null)
     }
   }
 
@@ -407,26 +489,31 @@ export default function JobDetail() {
                   {uploadedCount > 0 ? <ResumeStatusBadge status="READY_FOR_SCREENING" /> : null}
                 </div>
 
+                {resumeDeleteSuccess ? (
+                  <div className="mt-5 rounded-[24px] border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-100">
+                    {resumeDeleteSuccess}
+                  </div>
+                ) : null}
+
                 <div className="mt-5">
                   <UploadedResumeList
                     resumes={uploadedResumes}
                     loading={uploadedResumesLoading}
                     error={uploadedResumesError}
-                    onRetry={async () => {
-                      try {
-                        setUploadedResumesLoading(true)
-                        setUploadedResumesError('')
-                        setUploadedResumes(await getJobResumes(id))
-                      } catch (requestError) {
-                        setUploadedResumesError(requestError.message)
-                      } finally {
-                        setUploadedResumesLoading(false)
-                      }
+                    deletingResumeId={resumeDeletingId}
+                    onRemove={(resume) => {
+                      setResumeDeleteError('')
+                      setResumeDeleteSuccess('')
+                      setResumeDeleteTarget(resume)
                     }}
+                    onRetry={() => refreshUploadedResumes(true)}
                   />
                 </div>
               </CardContent>
             </Card>
+            <Suspense fallback={<div className="rounded-[24px] border border-slate-800 bg-slate-950/70 p-5 text-sm text-slate-300">Loading candidate rankings...</div>}>
+              <ScreeningDashboard candidates={candidates} jobTitle={job.title} />
+            </Suspense>
           </motion.section>
 
           <motion.aside
@@ -463,15 +550,18 @@ export default function JobDetail() {
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-100">
                   <ShieldCheck className="h-5 w-5" />
                 </div>
-                <h2 className="mt-5 text-xl font-semibold text-slate-50">Screen candidates</h2>
+                <h2 className="mt-5 text-xl font-semibold text-slate-50">{screening ? 'Screening...' : 'Screen Candidates'}</h2>
+                {screeningMessage ? (
+                  <p className="mt-3 rounded-2xl border border-blue-500/20 bg-blue-500/10 p-3 text-sm text-blue-100">{screeningMessage}</p>
+                ) : null}
                 <p className="mt-2 text-sm leading-6 text-slate-300">
-                  AI screening will be available once analysis is enabled for this role.
+                  Compare ready resumes with this role and save rankings.
                 </p>
-                <Button type="button" className="mt-5 w-full" disabled={uploadedCount === 0}>
-                  Screen Candidates
+                <Button type="button" className="mt-5 w-full" disabled={uploadedCount === 0 || screening || candidates.every((candidate) => candidate.status === 'SCREENED')} onClick={handleScreen}>
+                  {screening ? 'Screening...' : 'Screen Candidates'}
                 </Button>
                 <p className="mt-3 text-xs uppercase tracking-[0.22em] text-slate-500">
-                  {uploadedCount === 0 ? 'Upload at least one resume to unlock this step.' : 'Candidate analysis is the next step in this workflow.'}
+                  {uploadedCount === 0 ? 'Upload at least one resume to unlock this step.' : candidates.length > 0 && candidates.every((candidate) => candidate.status === 'SCREENED') ? 'All current candidates have already been screened.' : 'Only ready candidates will be processed.'}
                 </p>
               </CardContent>
             </Card>
@@ -492,6 +582,24 @@ export default function JobDetail() {
         }}
         onConfirm={handleDelete}
       />
+
+      <ResumeDeleteDialog
+        open={Boolean(resumeDeleteTarget)}
+        resumeFileName={resumeDeleteTarget?.fileName}
+        deleting={resumeDeletingId !== null}
+        error={resumeDeleteError}
+        onCancel={() => {
+          if (!resumeDeletingId) {
+            setResumeDeleteError('')
+            setResumeDeleteTarget(null)
+          }
+        }}
+        onConfirm={handleResumeDelete}
+      />
     </AppLayout>
   )
 }
+
+
+
+

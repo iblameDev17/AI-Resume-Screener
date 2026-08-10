@@ -1,7 +1,9 @@
 package com.dev.resume_screener.resume;
 
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -36,6 +38,12 @@ class ResumeControllerTest {
         MockMultipartFile file = new MockMultipartFile("files", "candidate.pdf", "application/pdf", "pdf".getBytes());
 
         mockMvc.perform(multipart("/api/jobs/10/resumes").file(file))
+                .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    void deleteEndpointShouldRequireAuthentication() throws Exception {
+        mockMvc.perform(delete("/api/jobs/10/resumes/5"))
                 .andExpect(status().is3xxRedirection());
     }
 
@@ -81,5 +89,13 @@ class ResumeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].fileName").value("candidate.pdf"))
                 .andExpect(jsonPath("$[0].status").value("READY_FOR_SCREENING"));
+    }
+
+    @Test
+    void deleteEndpointShouldReturnNoContent() throws Exception {
+        mockMvc.perform(delete("/api/jobs/10/resumes/5").with(user("recruiter@example.com")))
+                .andExpect(status().isNoContent());
+
+        verify(resumeService).deleteResumeForJob(10L, 5L);
     }
 }

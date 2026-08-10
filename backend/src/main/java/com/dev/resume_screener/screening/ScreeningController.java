@@ -1,0 +1,3 @@
+package com.dev.resume_screener.screening;
+import java.util.List; import lombok.RequiredArgsConstructor; import org.springframework.http.ResponseEntity; import org.springframework.web.bind.annotation.*;
+@RestController @RequestMapping("/api/jobs/{jobId}") @RequiredArgsConstructor public class ScreeningController { private final ScreeningService screening; @PostMapping("/screen") public ResponseEntity<ScreeningBatchResponse> screen(@PathVariable Long jobId){return ResponseEntity.ok(screening.screen(jobId));} @GetMapping("/candidates") public ResponseEntity<List<CandidateResponse>> candidates(@PathVariable Long jobId){return ResponseEntity.ok(screening.getCandidates(jobId));} }

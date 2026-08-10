@@ -45,3 +45,25 @@ app:
     secret: ${JWT_SECRET:local-module-one-jwt-secret-for-development-only-change-me-2026}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
+
+gemini:
+  api-key: ${GEMINI_API_KEY:}
+  model: ${GEMINI_MODEL:gemini-3.1-flash-lite}
+  embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
+  embedding-dimensions: ${GEMINI_EMBEDDING_DIMENSIONS:768}
+  base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+  request-delay-ms: ${GEMINI_REQUEST_DELAY_MS:4500}
+  embedding-request-delay-ms: ${GEMINI_EMBEDDING_REQUEST_DELAY_MS:500}
+  max-retries: ${GEMINI_MAX_RETRIES:2}
+  timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:60}
+
+
+rag:
+  chunk-size: ${RAG_CHUNK_SIZE:1200}
+  chunk-overlap: ${RAG_CHUNK_OVERLAP:200}
+  retrieval-limit: ${RAG_RETRIEVAL_LIMIT:8}
+  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.35}
+  max-context-chars: ${RAG_MAX_CONTEXT_CHARS:14000}
+  max-history-messages: ${RAG_MAX_HISTORY_MESSAGES:10}
+
+

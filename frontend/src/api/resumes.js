@@ -35,3 +35,11 @@ export async function getJobResumes(jobId) {
     throw new Error(getErrorMessage(error, 'We could not load uploaded resumes right now.'), { cause: error })
   }
 }
+
+export async function deleteJobResume(jobId, resumeId) {
+  try {
+    await api.delete(`/api/jobs/${jobId}/resumes/${resumeId}`)
+  } catch (error) {
+    throw new Error(getErrorMessage(error, 'We could not remove this resume right now.'), { cause: error })
+  }
+}

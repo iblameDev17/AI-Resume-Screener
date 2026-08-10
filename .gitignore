@@ -15,6 +15,8 @@ hs_err_pid*
 replay_pid*
 
 # Java / Maven / Spring
+.m2/
+**/.m2/
 **/target/
 **/build/
 **/.mvn/wrapper/maven-wrapper.jar

@@ -4,12 +4,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import com.dev.resume_screener.exception.ResourceNotFoundException;
 import com.dev.resume_screener.job.Job;
 import com.dev.resume_screener.job.JobRepository;
+import com.dev.resume_screener.rag.RagChatService;
+import com.dev.resume_screener.rag.RagIndexingService;
 import com.dev.resume_screener.user.CurrentUserService;
 import com.dev.resume_screener.user.User;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -24,9 +27,16 @@ public class ResumeService {
 
     private final JobRepository jobRepository;
     private final CandidateRepository candidateRepository;
+    private final ResumeRepository resumeRepository;
     private final PDFParserService pdfParserService;
     private final ResumePersistenceService resumePersistenceService;
     private final CurrentUserService currentUserService;
+
+    @Autowired(required = false)
+    private RagIndexingService ragIndexingService;
+
+    @Autowired(required = false)
+    private RagChatService ragChatService;
 
     public ResumeUploadResponse uploadResumes(Long jobId, List<MultipartFile> files) {
         Job job = getOwnedJob(jobId);
@@ -85,10 +95,27 @@ public class ResumeService {
                 .toList();
     }
 
+    @Transactional
+    public void deleteResumeForJob(Long jobId, Long resumeId) {
+        Job job = getOwnedJob(jobId);
+        Candidate candidate = candidateRepository.findByJobAndResumeId(job, resumeId)
+                .orElseThrow(() -> new ResourceNotFoundException("The resume could not be found for this job."));
+        Resume resume = candidate.getResume();
+
+        if (ragChatService != null) {
+            ragChatService.scrubResumeSources(resume.getId());
+        }
+        if (ragIndexingService != null) {
+            ragIndexingService.deleteResumeChunks(resume.getId());
+        }
+        candidateRepository.delete(candidate);
+        resumeRepository.delete(resume);
+    }
+
     private Job getOwnedJob(Long jobId) {
         User currentUser = currentUserService.getCurrentUser();
         return jobRepository.findByIdAndCreatedBy(jobId, currentUser)
-                .orElseThrow(() -> new UsernameNotFoundException("Job not found."));
+                .orElseThrow(() -> new ResourceNotFoundException("The requested job could not be found."));
     }
 
     private void validateBatch(List<MultipartFile> files) {

@@ -3,23 +3,26 @@ package com.dev.resume_screener.resume;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import com.dev.resume_screener.exception.ResourceNotFoundException;
 import com.dev.resume_screener.job.Job;
 import com.dev.resume_screener.job.JobRepository;
 import com.dev.resume_screener.user.CurrentUserService;
 import com.dev.resume_screener.user.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.multipart.MultipartFile;
 
 @ExtendWith(MockitoExtension.class)
@@ -30,6 +33,9 @@ class ResumeServiceTest {
 
     @Mock
     private CandidateRepository candidateRepository;
+
+    @Mock
+    private ResumeRepository resumeRepository;
 
     @Mock
     private PDFParserService pdfParserService;
@@ -76,8 +82,8 @@ class ResumeServiceTest {
         when(jobRepository.findByIdAndCreatedBy(10L, recruiter)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> resumeService.uploadResumes(10L, List.of(pdfFile("candidate.pdf", 1024))))
-                .isInstanceOf(UsernameNotFoundException.class)
-                .hasMessage("Job not found.");
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("The requested job could not be found.");
     }
 
     @Test
@@ -134,6 +140,49 @@ class ResumeServiceTest {
         assertThat(resumes).hasSize(1);
         assertThat(resumes.get(0).getResumeId()).isEqualTo(7L);
         assertThat(resumes.get(0).getStatus()).isEqualTo("READY_FOR_SCREENING");
+    }
+
+    @Test
+    void shouldDeleteCandidateBeforeResumeForOwnedJob() {
+        User recruiter = recruiter();
+        Job job = job(recruiter);
+        Resume resume = Resume.builder()
+                .id(7L)
+                .fileName("candidate.pdf")
+                .contentType("application/pdf")
+                .fileSize(1024L)
+                .extractedText("text")
+                .build();
+        Candidate candidate = Candidate.builder()
+                .id(11L)
+                .job(job)
+                .resume(resume)
+                .build();
+
+        when(currentUserService.getCurrentUser()).thenReturn(recruiter);
+        when(jobRepository.findByIdAndCreatedBy(10L, recruiter)).thenReturn(Optional.of(job));
+        when(candidateRepository.findByJobAndResumeId(job, 7L)).thenReturn(Optional.of(candidate));
+
+        resumeService.deleteResumeForJob(10L, 7L);
+
+        InOrder inOrder = inOrder(candidateRepository, resumeRepository);
+        inOrder.verify(candidateRepository).delete(candidate);
+        inOrder.verify(resumeRepository).delete(resume);
+    }
+
+    @Test
+    void shouldRejectDeleteWhenResumeIsNotLinkedToOwnedJob() {
+        User recruiter = recruiter();
+        Job job = job(recruiter);
+
+        when(currentUserService.getCurrentUser()).thenReturn(recruiter);
+        when(jobRepository.findByIdAndCreatedBy(10L, recruiter)).thenReturn(Optional.of(job));
+        when(candidateRepository.findByJobAndResumeId(job, 7L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> resumeService.deleteResumeForJob(10L, 7L))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("The resume could not be found for this job.");
+        verify(resumeRepository, org.mockito.Mockito.never()).delete(any());
     }
 
     @Test
