@@ -62,6 +62,9 @@ public class Candidate {
     @Column(name = "missing_skills", columnDefinition = "TEXT")
     private String missingSkills;
 
+    @Column(name = "skill_experience_json", columnDefinition = "TEXT")
+    private String skillExperienceJson;
+
     @Column(name = "ai_explanation", columnDefinition = "TEXT")
     private String aiExplanation;
 

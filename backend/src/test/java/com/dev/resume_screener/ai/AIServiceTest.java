@@ -40,6 +40,21 @@ class AIServiceTest {
     }
 
     @Test
+    void shouldParseAndDeduplicateSkillExperience() throws Exception {
+        AIService aiService = new AIService(geminiClient, objectMapper);
+        when(geminiClient.generateContent(anyString(), anyMap())).thenReturn(geminiResponse("""
+                {"candidateName":"Priya","email":"priya@example.com","score":91,"matchedSkills":["Python"],"missingSkills":[],"explanation":"Strong Python experience.","skillExperience":[{"skill":"Python","years":7.5},{"skill":"python","years":4.0},{"skill":"Java","years":-2},{"skill":"SQL","years":3.0}]}
+                """));
+
+        ScreeningResult result = aiService.screen(job(), "Priya Python 7.5 years SQL 3 years");
+
+        assertThat(result.skillExperience())
+                .containsEntry("Python", 7.5)
+                .containsEntry("SQL", 3.0)
+                .doesNotContainKey("Java");
+    }
+
+    @Test
     void shouldSanitizeInvalidEmailToNull() throws Exception {
         AIService aiService = new AIService(geminiClient, objectMapper);
         when(geminiClient.generateContent(anyString(), anyMap())).thenReturn(geminiResponse("""
