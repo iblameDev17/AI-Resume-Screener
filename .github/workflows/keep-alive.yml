@@ -1,0 +1,18 @@
+name: Backend Keep-Alive
+
+on:
+  schedule:
+    # Every 10 minutes, weekdays (Mon-Fri), 03:30-13:59 UTC (~09:00-19:29 IST)
+    - cron: "*/10 3-13 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep-alive:
+    name: Ping Render Backend Health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend /actuator/health
+        run: curl -f --max-time 60 "${{ secrets.RENDER_BACKEND_URL }}/actuator/health"

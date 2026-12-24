@@ -1,6 +1,6 @@
 # AI Resume Screener - Progress Log
 
-_Last updated: August 4, 2026. Current state: Modules 1-5 complete; Module 6 final automated hardening passed; Gemini screening pipeline HTTP 400 fix applied and verified. Docker pgvector/live Neon/browser E2E still pending._
+_Last updated: December 24, 2026. Current state: Modules 1-7 implemented (including Blueprint review fixes: all-candidate chat comparison + skillExperience, local-only Prometheus profile, pinned SHA Trivy/Gitleaks inside ci-cd.yml gating deploys, separate keep-alive.yml, Render/Neon readiness). Frontend lint/test/build verified; backend Maven tests require run outside sandbox; Docker pgvector/live Neon/browser E2E still pending._
 
 ## Module 1 - Project Setup + Auth Backend
 
@@ -739,3 +739,46 @@ _Last updated: August 4, 2026. Current state: Modules 1-5 complete; Module 6 fin
 - Live end-to-end screening verification (Create Job → Upload Resumes → Screen Candidates) should be performed with real Gemini credentials to confirm `screenedCount > 0`.
 - All existing Module 6 limitations remain: Docker pgvector Testcontainers, live Neon verification, and browser E2E are still pending.
 - Future schema changes should be validated against the current Gemini REST API reference at `https://ai.google.dev/api/generate-content` to avoid similar union-type syntax regressions.
+
+## Module 7 - DevSecOps Pipeline + Monitoring Stack + Deployment Config
+
+### Completed
+- **Render + Neon deployment readiness:**
+  - `backend/src/main/resources/application.yml`: added `server.forward-headers-strategy: framework` (ensures HTTPS Google OAuth redirect URIs behind Render's proxy) and changed `management.endpoint.health.show-details` to `never` in production.
+  - `backend/Dockerfile`: added `-XX:MaxRAMPercentage=70` to the `ENTRYPOINT` for Render's 512 MB free-tier container.
+  - Verified `server.port: ${PORT:8080}`, `FRONTEND_URL` usage in `CorsConfig.java` and `OAuth2SuccessHandler.java`, and `VITE_API_URL` usage across `frontend/src/` without `/api`.
+  - Verified schema initialization on empty Neon DB: Hibernate `ddl-auto: update` creates JPA tables, and `PgvectorSchemaInitializer` creates `pgvector` extension, `resume_chunks` (`vector(768)`), and HNSW cosine index.
+  - Scanned tracked files and git history for committed secrets: none found (only `frontend/.env.example` and synthetic test URL in `DatabaseUrlEnvironmentPostProcessorTest.java`).
+- **Local-only Prometheus/Grafana monitoring stack:**
+  - `backend/src/main/java/com/dev/resume_screener/config/LocalPrometheusSecurityConfig.java`: `@Profile("local")`, `@Order(1)` security chain permitting `/actuator/prometheus` **only** in the `local` profile; production keeps it protected.
+  - `backend/src/main/resources/application-local.yml`: sets `management.endpoint.health.show-details: always` for local runs.
+  - `monitoring/prometheus.yml`: scrapes `backend:8080/actuator/prometheus` every 15s.
+  - `docker-compose.yml`: local-only Compose stack (`backend` with `SPRING_PROFILES_ACTIVE=local`, `prometheus`, `grafana`, shared `monitoring` network, reads env vars from untracked `.env`).
+  - `.env.example`: root template with safe placeholder values.
+- **DevSecOps & CI/CD workflows (fixing all blueprint security/gate issues):**
+  - `.github/workflows/ci-cd.yml`: runs `backend-build` (`mvnw clean verify` + Docker build), `frontend-build` (`npm ci`, lint, test, build), `gitleaks` (full history, pinned to commit SHA `e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e` for `v3.0.0`), and `trivy` (container image + `./backend` fs scan, pinned to verified safe commit SHA `57a97c7e7821a5776cebc9bb87c984fa69cba8f1` for `v0.35.0` per GHSA-69fq-xp46-6x23; report-only `exit-code: "0"` initially). `deploy-backend` and `deploy-frontend` list all four checks under `needs`, run only on `push` to `main`, and use `curl -f -X POST`.
+  - `.github/workflows/keep-alive.yml`: separate workflow with `schedule:` cron `*/10 3-13 * * 1-5` UTC (~09:00–19:29 IST weekdays) plus `workflow_dispatch`, pinging `/actuator/health` with `curl -f`.
+  - `.github/workflows/codeql.yml`: kept intact for Java SAST on push/PR to `main` and weekly schedule.
+- **Chat accuracy fix (all-candidate comparison + skill experience):**
+  - `backend/src/main/java/com/dev/resume_screener/resume/Candidate.java`: added nullable `skill_experience_json` (`TEXT`) column.
+  - `backend/src/main/java/com/dev/resume_screener/resume/CandidateRepository.java`: added `findScreenedByJobIdWithResume(Long jobId)` fetching all screened candidates ordered by score descending.
+  - `backend/src/main/java/com/dev/resume_screener/ai/ScreeningResult.java`: added `Map<String, Double> skillExperience` with backward-compatible 6-arg constructor.
+  - `backend/src/main/java/com/dev/resume_screener/ai/AIService.java`: extracts and validates `skillExperience` as OpenAPI 3.0 compliant `{skill, years}` array (0–60 years, case-insensitive deduplication keeping max).
+  - `backend/src/main/java/com/dev/resume_screener/screening/ScreeningPersistenceService.java`: persists `skillExperienceJson`.
+  - `backend/src/main/java/com/dev/resume_screener/rag/RagChatService.java`: routes comparison/superlative/all-candidate questions directly to `findScreenedByJobIdWithResume(jobId)` (bypassing top-k chunk retrieval), preserves ownership checks, prompt-injection boundaries, protected-attribute prohibition, and strict `candidateIds` citation validation (`sourceType: "CANDIDATE_SUMMARY"`).
+  - `backend/src/test/java/com/dev/resume_screener/rag/RagChatServiceTest.java` & `backend/src/test/java/com/dev/resume_screener/ai/AIServiceTest.java`: added unit tests for skill experience parsing and all-candidate comparison routing (including verifying top-k retrieval is bypassed and invalid `candidateIds` are dropped).
+- **Documentation:**
+  - `README.md`: added architecture diagram, env vars table, local Docker Compose monitoring instructions, CI/CD & security pipeline overview, required GitHub Actions secrets, and Render + Neon deployment guide.
+
+### Key Design Decisions
+- `gitleaks` and `trivy` run inside `ci-cd.yml` so `deploy-backend` and `deploy-frontend` can directly gate on them via `needs:`.
+- `trivy-action` is pinned to the verified full commit SHA for `v0.35.0` (never `@master`) because of GHSA-69fq-xp46-6x23 / CVE-2026-33634. Trivy starts report-only (`exit-code: "0"`) and can be flipped to `"1"` after findings are triaged.
+- `LocalPrometheusSecurityConfig` is scoped strictly to `@Profile("local")` so `/actuator/prometheus` is never exposed unauthenticated in production.
+- All-candidate comparison questions query all screened candidates for the owned job directly from PostgreSQL instead of relying on top-k vector chunks, avoiding missed candidates while keeping raw resume text out of prompts and citations.
+- No LangChain, LangGraph, or other AI frameworks were added.
+
+### Known Issues / Watch-outs
+- Turn off Render auto-deploy on both services so GitHub Actions deploy hooks are the only deploy trigger.
+- In GitHub repository Settings -> Branches -> Branch protection rules for `main`, mark CodeQL's `Analyze Java Backend` check as required so CodeQL also blocks merges.
+- Backend Maven tests hang inside the Windows sandbox in this environment (Mockito/ByteBuddy attach); run `.\mvnw.cmd "-Dmaven.repo.local=.m2" test` locally outside the sandbox to verify the new Module 7 backend tests.
+- Live Neon SQL verification, Docker pgvector Testcontainers execution, browser E2E, and Gemini model deprecation review remain pending.
