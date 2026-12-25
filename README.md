@@ -3,8 +3,8 @@
 A recruiter-facing full-stack portal built with **Spring Boot 3**, **React + Vite**, **PostgreSQL (`pgvector` on Neon)**, and the **Google Gemini API**. Recruiters can create job descriptions, upload PDF resumes, run AI-assisted candidate screening and ranking, export CSV reports, and ask grounded questions via a RAG recruitment chatbot.
 
 > **Live Links**
-> - Frontend (Render Static Site): `<fill in after deploy>`
-> - Backend (Render Web Service): `<fill in after deploy>`
+> - Frontend (Render Static Site): `https://hireiq-frontend-0rgd.onrender.com`
+> - Backend (Render Web Service): `https://hireiq-backend-m1cp.onrender.com`
 
 ## Architecture
 
