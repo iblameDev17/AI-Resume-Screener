@@ -15,4 +15,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping backend /actuator/health
-        run: curl -f --max-time 60 "${{ secrets.RENDER_BACKEND_URL }}/actuator/health"
+        run: curl -fsS --max-time 120 --retry 2 --retry-delay 15 --retry-all-errors "${{ secrets.RENDER_BACKEND_URL }}/actuator/health"
